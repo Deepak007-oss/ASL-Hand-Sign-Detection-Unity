@@ -1,293 +1,266 @@
-# ASL Hand Sign Detection (Unity + MediaPipe)
+# ASL Hand Sign Detection — Unity + MediaPipe
 
-A real-time American Sign Language (ASL) Alphabet Recognition project built with **Unity** and **Google MediaPipe Hands**.
+A Windows-focused prototype for recognizing American Sign Language (ASL) fingerspelled alphabet gestures using a webcam, MediaPipe Hands, Python, and Unity. The Python bridge detects a hand and sends its landmark data to the Unity application, where the project processes predictions and displays them in its interface.
 
-This project recognizes letters **A through Z** in real time from a standard laptop webcam without requiring any dedicated GPU, external depth cameras, or legacy Kinect/freenect libraries.
+> **Project status:** The project has been opened in Unity and the user has confirmed that the camera and MediaPipe recognition flow works on their computer. This is not a claim that every letter has been independently accuracy-tested on different users or devices. Please see **Testing and limitations** below.
 
----
+## Contents
 
-## 1. Project Overview & Architecture
+- [Features in this repository](#features-in-this-repository)
+- [How it works](#how-it-works)
+- [Technology stack](#technology-stack)
+- [Repository structure](#repository-structure)
+- [Requirements](#requirements)
+- [Setup on Windows](#setup-on-windows)
+- [Run the project](#run-the-project)
+- [Word formation and speech](#word-formation-and-speech)
+- [Training and exporting the model](#training-and-exporting-the-model)
+- [Testing and limitations](#testing-and-limitations)
+- [Troubleshooting](#troubleshooting)
+- [Dataset and acknowledgements](#dataset-and-acknowledgements)
+- [Contributing](#contributing)
+- [License](#license)
 
-### Target Pipeline
+## Features in this repository
+
+The source code includes the following functionality:
+
+- Webcam capture using OpenCV in the Python bridge.
+- Hand tracking using MediaPipe Hands, configured to process one hand.
+- Extraction and transmission of 21 hand landmarks (x, y, z) to Unity over local UDP (default port `5052`).
+- Unity-side landmark processing and a C# classifier using exported model weights.
+- Prediction smoothing and confidence filtering.
+- J and Z fingertip-trajectory handling in the classifier code.
+- A Unity UI for camera status and prediction display, with a hand skeleton renderer.
+- Word assembly with a configurable 5-second default dwell time for committing a stable letter.
+- Automatic word spacing after a configurable hand-absence interval (2.5 seconds by default).
+- Windows text-to-speech through Windows SAPI, when enabled and available.
+- Keyboard-based offline letter simulation in the Unity Editor/application.
+
+The repository also contains a PyTorch checkpoint and an ONNX export. **The current Unity classifier uses the JSON weights in `Assets/StreamingAssets`; an ONNX Runtime inference integration is not configured in this project.**
+
+## How it works
+
+```text
+Laptop webcam
+    |
+    v
+Python bridge (OpenCV + MediaPipe Hands)
+    |
+    | 21 hand landmarks + video data over local UDP
+    | default UDP port: 5052
+    v
+Unity application
+    |
+    v
+Landmark processing and C# classification
+    |
+    v
+Prediction smoothing / confidence filtering
+    |
+    v
+Unity display and word assembly
+    |
+    v
+Optional Windows text-to-speech
 ```
-Webcam Feed (Laptop Camera)
-     ↓
-Google MediaPipe Hands
-     ↓
-21 3D Hand Landmarks (x, y, z)
-     ↓
-Landmark Normalization (Wrist-Centered & Scale-Invariant)
-     ↓
-ASL Alphabet Classifier (Multi-Layer Perceptron / ONNX)
-     ↓
-Confidence Thresholding & Temporal Smoothing (Majority Voting)
-     ↓
-Dynamic Motion Tracking (J-hook & Z-zigzag)
-     ↓
-Unity UI Dashboard (Big Letter, Confidence %, Status, Skeleton Overlay)
-```
 
-### Target Hardware Compatibility
-- **CPU**: Intel Core i5-1334U (or equivalent modern multi-core CPU)
-- **RAM**: 16 GB (operates smoothly with 8 GB+)
-- **GPU**: Intel Iris Xe Integrated Graphics (zero dedicated GPU required)
-- **Framerate / Latency**: Depends on webcam, CPU, Python package versions, and scene settings; measure on the target machine rather than assuming a fixed value.
+## Technology stack
 
----
+| Component | Technology |
+|---|---|
+| Application and interface | Unity 6, C# |
+| Hand tracking | MediaPipe Hands |
+| Webcam and image processing | Python, OpenCV |
+| Model training | PyTorch, scikit-learn, pandas, NumPy |
+| Unity classifier weights | JSON weights in `Assets/StreamingAssets` |
+| Model export artifact | ONNX |
+| Unity/Python communication | Local UDP |
+| Speech output | Windows SAPI (PowerShell/COM) |
 
-## 2. Key Features
+## Repository structure
 
-- **Full A–Z Alphabet Recognition**: Classifies all 26 English letters.
-- **Intelligent Word & Sentence Formation (Letter Merger)**:
-  - **Dwell-Time Confirmation**: Hold any sign steady for 5.0 seconds (the default configured dwell time) to commit the letter to the active word.
-  - **Real-Time Visual Dwell Indicator**: A dynamic commit progress bar fills as you hold the letter.
-  - **Anti-Flicker & Repeat Protection**: Prevents unwanted duplicate characters while allowing natural consecutive letters (e.g. "HELLO").
-  - **Auto-Space on Hand Rest**: Removing the hand for ~2.2s automatically inserts a space and commits the word to the sentence.
-  - **Native Windows Voice Output (Text-to-Speech)**: Reads the formed word or sentence aloud via Windows SAPI.
-  - **Interactive Word Controls**: Buttons and keyboard shortcuts for Space, Backspace, Clear Word, Reset All, and Speak.
-- **Pure Geometric Landmark Classification**: Uses 21 normalized 3D hand keypoints ($21 \times 3 = 63$ features). Unlike raw image CNNs, it is completely invariant to skin tone, room background, wall colors, and lighting changes.
-- **Zero Kinect / Zero freenect**: Completely replaces legacy depth cameras with standard laptop webcams.
-- **Dual Inference Engines**:
-  1. **Pure C# Neural Engine**: Built directly into C# scripts using exported weights (`asl_weights.json`). Works 100% offline with zero external DLLs, packages, or background processes required!
-  2. **ONNX Export**: Includes `asl_model.onnx` as an exported model artifact. The current Unity classifier uses the exported JSON weights; an ONNX runtime is not configured in this Unity project.
-- **Temporal Prediction Smoother**: Eliminates flickering using consecutive frame confirmation, configurable confidence thresholding, and majority voting.
-- **Dynamic J & Z Motion Tracking**: Accurately differentiates dynamic letters (J and Z) using fingertip trajectory history.
-- **Interactive Skeleton Overlay (Debug Mode)**: Draws 21 joint markers and bones directly over the webcam feed for live college demonstrations.
-- **Offline Simulator**: Press keys `[A]` through `[Z]` on your keyboard to inject canonical mock signs into the pipeline, ensuring fail-safe demonstrations even without a webcam!
-
----
-
-## 3. Dataset & Model Details
-
-| Attribute | Specification |
-| :--- | :--- |
-| **Dataset Name** | ASL Alphabet Landmark Topology (derived from Kaggle ASL Alphabet & MediaPipe Hands) |
-| **Dataset Source** | [Kaggle ASL Alphabet Dataset](https://www.kaggle.com/datasets/grassknoted/asl-alphabet) & [MediaPipe Hands Keypoint Dataset](https://github.com/kinivi/hand-gesture-recognition-using-mediapipe) |
-| **License** | Source datasets and libraries have separate licenses. Check the original dataset and repository terms before redistributing their contents. |
-| **Classes** | 26 Classes (Letters A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z) |
-| **Features** | 63 normalized coordinates ($21 \text{ landmarks} \times 3 \text{ coordinates: } x, y, z$) |
-| **Model Architecture** | Multi-Layer Perceptron (MLP): `Dense(63 -> 128) -> ReLU -> Dropout(0.15) -> Dense(128 -> 64) -> ReLU -> Dropout(0.10) -> Dense(64 -> 26)` |
-| **Model Size** | 6.7 KB (`.onnx`) / 591 KB (`.json` weights) |
-| **Reported Accuracy** | **98.90%** is stated in the supplied project notes. The current evaluation script scores the supplied CSV as a whole rather than a separate held-out test set, so this figure should not be presented as independently verified test accuracy. |
-
----
-
-## 4. Project Directory Structure
-
-```
-hanf sign proj/
+```text
+ASL-Hand-Sign-Detection-Unity/
 ├── Assets/
-│   ├── Models/
-│   │   └── asl_model.onnx              # Exported ONNX neural network
-│   ├── Scenes/
-│   │   └── MainScene.unity             # Main Unity presentation scene
-│   ├── Scripts/
-│   │   ├── Editor/
-│   │   │   └── SceneSetupHelper.cs     # One-click automated UI/scene generator
-│   │   ├── HandData.cs                 # Data structures for 21 landmarks & predictions
-│   │   ├── HandLandmarkExtractor.cs    # Landmark normalizer & bone connections
-│   │   ├── HandSkeletonRenderer.cs     # 21 joint dots & bone visualizer
-│   │   ├── MediaPipeManager.cs         # UDP socket listener & Python process manager
-│   │   ├── OfflineSimulator.cs         # Keyboard [A]-[Z] mock sign injection
-│   │   ├── PredictionSmoother.cs       # Temporal smoothing & confidence gate
-│   │   ├── SignLanguageClassifier.cs   # Local pure C# neural classifier & J/Z tracker
-│   │   ├── UIManager.cs                # Dashboard UI controller
-│   │   └── WebcamManager.cs            # Native WebCamTexture controller
-│   ├── StreamingAssets/
-│   │   └── asl_weights.json            # High-precision weights for C# neural engine
-│   ├── Materials/
-│   ├── Prefabs/
-│   └── UI/
-├── Packages/
-│   └── manifest.json                   # Unity package dependencies
-├── ProjectSettings/
-│   ├── EditorBuildSettings.asset
-│   └── ProjectVersion.txt
+│   ├── Models/                 # Exported ONNX model files
+│   ├── Scenes/                 # MainScene.unity
+│   ├── Scripts/                # Unity C# scripts
+│   └── StreamingAssets/        # Classifier JSON weights and landmark data
+├── Packages/                   # Unity package manifest and lock file
+├── ProjectSettings/            # Unity project settings
 ├── python/
-│   ├── data/
-│   │   ├── asl_landmarks.csv           # 10,400 normalized training samples
-│   │   └── asl_labels.csv              # Class labels (0 to 25)
-│   ├── models/
-│   │   └── best_asl_model.pth          # PyTorch checkpoint (98.9% accuracy)
-│   ├── dataset_pipeline.py             # Generates augmented landmark dataset
-│   ├── evaluate_model.py               # Generates precision/recall metrics & confusion data
-│   ├── export_model.py                 # Exports model to ONNX and JSON weights
-│   ├── extract_landmarks.py            # Extracts landmarks from image folders
-│   ├── mediapipe_bridge.py             # Live webcam capture & UDP streamer
-│   └── requirements.txt                # Python package list
-├── setup_python.bat                    # Creates the Python 3.11 virtual environment
-├── run_mediapipe_bridge.bat            # One-click Windows runner for MediaPipe
-└── train_and_export.bat                # One-click Windows retrainer and exporter
+│   ├── data/                   # Landmark samples and labels
+│   ├── models/                 # PyTorch model checkpoint
+│   ├── mediapipe_bridge.py     # Webcam + MediaPipe + UDP bridge
+│   ├── train_model.py         # Model training
+│   ├── evaluate_model.py      # Evaluation script
+│   ├── export_model.py        # Export model artifacts
+│   ├── extract_landmarks.py   # Landmark extraction utility
+│   ├── dataset_pipeline.py    # Dataset preparation pipeline
+│   └── requirements.txt       # Python dependencies
+├── setup_python.bat            # Creates the Python 3.11 environment
+├── run_mediapipe_bridge.bat    # Starts the Python bridge manually
+├── train_and_export.bat        # Trains and exports the model
+└── README.md
 ```
 
----
+## Requirements
 
-## 5. Beginner-Friendly Step-by-Step Installation
+### Software
 
-### Step 1: Install Python 3.11 and project dependencies
-1. Install **Python 3.11 (64-bit)** from [python.org](https://www.python.org/downloads/). During installation, enable **Add Python to PATH**.
-2. In the project root, double-click `setup_python.bat`.
-3. The script creates a project-local `.venv` folder and installs the packages pinned/listed in `python/requirements.txt`.
+- Windows 10 or Windows 11.
+- Python **3.11, 64-bit**. The bridge uses the `mp.solutions.hands` API and is configured for Python 3.11; do not use Python 3.14 for this project environment.
+- Unity Editor **6000.6.4f1** (Unity 6.6.4f1), as recorded in `ProjectSettings/ProjectVersion.txt`.
+- Unity Hub.
+- A working webcam.
 
-Use the project-local environment for this project. The MediaPipe bridge uses the legacy `mp.solutions.hands` API and is configured for Python 3.11. Do not use Python 3.14 for this bridge.
+### Hardware
 
-### Step 2: Open Project in Unity
-1. Open **Unity Hub**.
-2. Click **Add** -> **Add project from disk**.
-3. Select `d:\hanf sign proj` (or the folder where this project is located).
-4. Use the project Editor version **Unity 6.6.4f1 (6000.6.4f1)** shown in `ProjectSettings/ProjectVersion.txt`. If Unity Hub offers that version, install it; other versions may require package or project upgrades.
-5. Click the project to open it.
+A webcam and a computer capable of running the selected Unity Editor and Python/OpenCV/MediaPipe are required. Performance depends on the computer, camera, lighting, and Unity settings. No dedicated depth camera or Kinect device is required.
 
-### Step 3: Automatically Generate and Wire the Scene
-When Unity opens:
-1. In the top menu bar, click: **`ASL Detection` -> `Setup Scene & UI`**.
-2. Unity will automatically generate the entire dark-themed college presentation dashboard, webcam container, big letter display, confidence bars, and wire all inspector references.
-3. Save the scene (`Ctrl + S`).
+## Setup on Windows
 
----
+### 1. Install Python 3.11
 
-## 6. How to Run the Project
+1. Download and install 64-bit Python 3.11 from [python.org](https://www.python.org/downloads/).
+2. During installation, enable **Add Python to PATH** if that option is offered.
+3. Open Command Prompt or PowerShell and check:
 
-### Method A: Fully Automatic Mode (Recommended)
-1. In the Unity Editor, press the **Play** button (▶).
-2. Click the green **START CAMERA** button on screen.
-3. Unity will automatically turn on your laptop webcam and launch the MediaPipe tracking service in the background!
-4. Hold your hand up to the camera and perform any ASL hand sign (e.g., make a fist with thumb on the side for **A**).
-5. The detected sign will be displayed clearly in large font with its confidence percentage!
+   ```powershell
+   py -3.11 --version
+   ```
 
-### Method B: Manual Dual-Window Mode (Ideal for Demonstrations)
-1. Make sure you have completed Step 1, then double-click `run_mediapipe_bridge.bat` in the project folder.
-   - An OpenCV window will open showing your webcam feed with real-time MediaPipe skeleton tracking.
-2. In Unity, press **Play** (▶) and click **START CAMERA**.
-3. Unity will immediately receive the 21 landmarks over UDP and classify the signs in real time!
+   The command should report Python 3.11.x.
 
----
+### 2. Create the project Python environment
 
-## 7. How to Test Every Letter (A to Z)
+1. Extract or clone this repository.
+2. Open the project root folder (the folder containing `setup_python.bat`).
+3. Double-click `setup_python.bat`.
+4. Wait for the script to create `.venv` and install `python/requirements.txt`.
+5. Confirm that the script reports that the Python environment is ready.
 
-| Letter | Hand Pose Description | Differentiating Trait |
-| :---: | :--- | :--- |
-| **A** | Closed fist, thumb straight upright resting along the side of the index finger. | Thumb points UP along side of fist. |
-| **B** | 4 fingers held straight up pressed together; thumb folded flat across palm. | Flat vertical hand. |
-| **C** | All fingers and thumb curved like holding a cup. | Open circular "C" profile. |
-| **D** | Index finger straight up; thumb touches middle fingertip forming an "O". | Single index pointing up. |
-| **E** | All 4 fingers curled tightly down, thumb tucked flat underneath fingertips. | Fingertips rest on top of thumb. |
-| **F** | Thumb and index touch tips (forming a circle); middle, ring, pinky extended up. | Reverse of "D" — 3 fingers up. |
-| **G** | Index points horizontally forward; thumb parallel; other fingers curled. | Sideways pointing pistol shape. |
-| **H** | Index and middle fingers extended together horizontally; others curled. | Two fingers pointing sideways. |
-| **I** | Pinky finger extended straight up; other fingers curled; thumb over fist. | Pinky alone pointing up. |
-| **J** | **Dynamic**: Start with the "I" pose (pinky up) and trace a downward "J" curve in the air. | Fingertip motion tracking detects J-arc. |
-| **K** | Index finger straight up; middle finger angled forward; thumb rests on middle joint. | V-shape with thumb tucked between. |
-| **L** | Index finger points up, thumb extends horizontally at a 90° angle. | Distinct right-angle "L". |
-| **M** | Fist with thumb tucked underneath 3 fingers (index, middle, ring). | 3 knuckles folded over thumb. |
-| **N** | Fist with thumb tucked underneath 2 fingers (index, middle). | 2 knuckles folded over thumb. |
-| **O** | All fingertips curl forward to touch thumb tip, forming an "O" shape. | Complete closed circle. |
-| **P** | Like "K" pointing downwards towards the table. | Inverted K shape. |
-| **Q** | Like "G" pointing downwards towards the table. | Inverted G shape. |
-| **R** | Index and middle fingers extended, middle crossed tightly over index. | Crossed "good luck" fingers. |
-| **S** | Tight fist with thumb crossed horizontally over the front of the curled fingers. | Thumb locks over all fingers. |
-| **T** | Fist with thumb tucked between index and middle fingers. | Thumb tip pops between knuckles. |
-| **U** | Index and middle fingers extended straight up, held pressed together. | Two vertical fingers touching. |
-| **V** | Index and middle fingers extended in a spread "V" shape (peace sign). | Two vertical fingers separated. |
-| **W** | Index, middle, and ring fingers extended spread open; thumb holds pinky down. | Three fingers up (W shape). |
-| **X** | Index finger bent into a hook (pirate finger); other fingers curled into fist. | Hooked index knuckle. |
-| **Y** | Thumb and pinky extended wide outwards; middle 3 curled (shaka / "hang loose"). | Wide span thumb and pinky. |
-| **Z** | **Dynamic**: Index finger extended pointing forward; trace a "Z" pattern in the air. | Motion tracker detects horizontal-diagonal-horizontal zig-zag. |
+The setup script uses the Python 3.11 launcher (`py -3.11`) and installs dependencies into the project's local `.venv` folder. You do not need to install `freenect`; this project uses a regular webcam rather than a Kinect device.
 
----
+### 3. Open the Unity project
 
-## 8. Word Formation & Speech Output Workflow
+1. Open Unity Hub.
+2. Choose **Add** / **Add project from disk**.
+3. Select the repository's root folder (the folder containing `Assets`, `Packages`, and `ProjectSettings`).
+4. Open the project with Unity `6000.6.4f1` where available. Opening it with another Editor version may trigger an upgrade; make a backup before accepting project upgrades.
+5. Open `Assets/Scenes/MainScene.unity` from the Project window if it is not already open.
 
-The project seamlessly merges individual ASL fingerspelled letters into coherent words and full translated sentences.
+If the scene or UI is not present as expected, check the Unity Console for compilation or scene setup errors before proceeding.
 
-### How to Spell Words & Sentences:
-1. **5-Second Automatic Hold to Commit**:
-   - When you keep a sign steady (e.g. **H**), the cyan commit bar fills up and shows live countdown: `Holding 'H' to commit: 3.5s / 5.0s (70%)`.
-   - Once kept for **5 seconds (100%)**, it automatically chimes, flashes the display, and appends **H** to the **COMMENT BAR** without pressing any button!
-2. **Transition Between Letters & Words**:
-   - Shift your hand to spell **H - O - W** ➔ Comment Bar shows **HOW**.
-   - Add a space (rest hand for ~2.5s or press `[Space]`) ➔ **HOW** moves into the full sentence!
-   - Spell your next word: **A - R - E** ➔ add space ➔ Sentence becomes **HOW ARE**.
-   - Spell: **Y - O - U** ➔ Sentence shows **HOW ARE YOU**.
-3. **Speak the Entire Sentence**:
-   - Click the green **`🔊 SPEAK`** button (or press **`[Enter]`**).
-   - Windows Text-to-Speech reads the **full assembled sentence** aloud: *"HOW ARE YOU"*.
-   - **Once spoken, the sentence and Comment Bar are automatically emptied**, completely fresh for your next sentence!
+## Run the project
 
-### Interactive Controls & Shortcuts:
-| Action | UI Button | Keyboard Key | Description |
-| :--- | :--- | :--- | :--- |
-| **Add Space** | `⎵ SPACE` | `[Space]` | Finalizes current word and appends space to sentence. |
-| **Backspace** | `⌫ BACKSPACE` | `[Backspace]` | Deletes last character typed. |
-| **Clear Word** | `CLEAR` | `[Delete]` | Clears only the current word in progress. |
-| **Reset All** | `RESET ALL` | — | Clears both current word and full sentence history. |
-| **Vocal Readout** | `🔊 SPEAK` | `[Enter]` | Speaks the word/sentence via Windows TTS and empties the sentence. |
-| **Offline Test Signs**| — | `[A]` – `[Z]` | Simulates holding any ASL letter to test word spelling! |
+### Automatic mode
 
----
+1. Complete the Python setup above.
+2. Open the Unity project and `Assets/Scenes/MainScene.unity`.
+3. Press **Play** in the Unity Editor.
+4. Click **START CAMERA** in the project UI.
+5. Allow camera access if Windows prompts you.
+6. Hold a hand in view of the webcam and observe the Unity prediction display.
 
-## 9. Fail-Safe Offline Presentation Mode
+The Unity `MediaPipeManager` is configured to start `python/mediapipe_bridge.py` automatically and listen for UDP data on port `5052`.
 
-If you are presenting your project in a classroom or college auditorium where:
-- Lighting is dim or uneven,
-- A webcam is disconnected or disabled,
-- Or you want to demonstrate all 26 letters with 100% precision without hand fatigue:
+### Manual bridge mode
 
-Simply press any key **`[A]` through `[Z]`** on your keyboard while the Unity application is running!
-The `OfflineSimulator` script will inject the canonical MediaPipe 3D landmarks for that letter directly into the classifier and temporal smoother. Press `[Space]` to simulate removing the hand.
+If automatic startup does not work, use the manual mode to see Python output:
 
----
+1. Run `run_mediapipe_bridge.bat` from the repository root.
+2. Confirm that the Python bridge opens the webcam.
+3. Open the Unity scene, press **Play**, and click **START CAMERA**.
+4. Check the Unity Console and the Python terminal if no landmarks arrive.
 
-## 9. Retraining the Neural Network
+Only one application should own the webcam at a time. Close other camera applications (such as video meeting software) before testing.
 
-If you want to modify hyperparameters, add new gestures, or train on custom data:
-1. Double-click `train_and_export.bat` (or run `python python/train_model.py`).
-2. Training metrics:
-   - Uses the supplied landmark CSV and labels
-   - Stratified 80/20 train/validation split during training
-   - Adam optimizer with StepLR scheduler
-   - CrossEntropyLoss
-3. The script automatically exports:
-   - `Assets/Models/asl_model.onnx`
-   - `Assets/StreamingAssets/asl_weights.json`
-4. Re-run `python python/evaluate_model.py` to see the full classification report.
+## Word formation and speech
 
----
+The Unity `WordAssembler` source includes these controls and defaults:
 
-## 10. Building a Standalone Windows Executable (.exe)
+- A stable candidate letter is committed after a **5-second default dwell time** (configurable in the Inspector).
+- A pause with no detected hand automatically inserts a space after **2.5 seconds by default** (configurable).
+- `Space`: insert a space / finish the current word.
+- `Backspace`: delete the last character.
+- `Delete`: clear the current word.
+- `Enter`: speak the assembled text, when speech output is enabled.
+- The **SPEAK** UI control invokes Windows text-to-speech through Windows SAPI.
 
-To export a standalone desktop application for your college submission:
-1. In Unity, go to **File** -> **Build Settings...**
-2. Ensure `Assets/Scenes/MainScene.unity` is checked in the **Scenes in Build** list.
-3. Set **Platform** to **Windows, Mac, Linux** and **Target Platform** to **Windows (x86_64)**.
-4. Click **Build**.
-5. Choose an output folder (e.g., `Builds/ASL_Detection_Windows/`).
-6. Unity will produce `ASL_Detection.exe` containing the complete application!
+The automatic speak-on-hand-rest option is disabled by default in the supplied script. Actual UI behavior can also depend on the scene's serialized component settings.
 
----
+## Training and exporting the model
 
-## 11. Troubleshooting FAQ
+The repository includes the training data files, training script, PyTorch checkpoint, ONNX export, and Unity JSON weights.
 
-### "Camera not found"
-- Verify your webcam is not currently being used by another app (Zoom, Teams, Discord, or browser).
-- Check Windows Privacy Settings -> Camera -> Allow desktop apps to access your camera.
+To retrain and export:
 
-### "No MediaPipe data received"
-- Ensure UDP port `5052` is not blocked by a third-party firewall.
-- You can manually launch the bridge by double-clicking `run_mediapipe_bridge.bat` to see any Python errors.
+1. Complete Python setup first.
+2. From the project root, run `train_and_export.bat`.
+3. The batch file runs the training, export, and evaluation scripts in sequence.
+4. Review the console output and generated files before committing changes.
 
-### "Prediction shows 'Unknown'"
-- This is an intentional feature of the `PredictionSmoother`: when your hand is moving rapidly or confidence is below 75%, it outputs "Unknown" to prevent displaying erratic predictions.
-- Hold your hand steady for ~5 frames to lock in the letter. You can adjust `Minimum Confidence` (e.g. to 0.65) in the Inspector under `PredictionSmoother`.
+The training script uses a stratified 80/20 train/test split with a fixed random seed, Adam optimization, a StepLR scheduler, and cross-entropy loss. The evaluation script reports metrics for the supplied data split. Report measured results from a fresh run rather than copying an unverified accuracy figure into a project report.
 
-### "ModuleNotFoundError: No module named 'freenect'"
-- This project completely avoids Kinect and `freenect`. If you see this error, ensure you are running this project (`d:\hanf sign proj`) and not an older legacy Kinect script.
+## Testing and limitations
 
----
+- The repository owner has confirmed that the webcam/MediaPipe-to-Unity flow starts and produces recognition on their computer.
+- The project contains a classifier intended for the 26 letters A–Z. Test every letter with multiple attempts before claiming complete alphabet accuracy.
+- ASL fingerspelling includes static and motion-based letters; J and Z require movement, so test their trajectories separately.
+- Recognition can vary with camera angle, distance, lighting, hand orientation, and individual signing style.
+- This project recognizes fingerspelled alphabet gestures; it is **not a complete translation system for all ASL grammar, vocabulary, facial expressions, or two-handed signs**.
+- No independently verified cross-user accuracy, latency, or frame-rate benchmark is claimed here.
 
-## 12. College Project Summary & Citation
+## Troubleshooting
 
-- **Project Title**: Real-Time American Sign Language (ASL) Alphabet Recognition System
-- **Technologies Used**: Unity 6, C#, Google MediaPipe Hands, Python 3, PyTorch, ONNX, OpenCV
-- **Methodology**: Monocular RGB Webcam Input -> 21 Landmark Extraction -> Invariant Spatial Normalization -> Lightweight Multi-Layer Perceptron -> Temporal Smoothing & Trajectory Recognition -> Real-Time UI Dashboard
-- **Key Advantage**: Zero hardware cost, runs on standard laptop integrated graphics at 30+ FPS, eliminates skin-tone and lighting bias.
+### Python 3.11 is not found
+
+- Install 64-bit Python 3.11.
+- Reopen the terminal after installation.
+- Check `py -3.11 --version` and rerun `setup_python.bat`.
+
+### `ModuleNotFoundError` for MediaPipe or OpenCV
+
+- Run `setup_python.bat` from the repository root.
+- Confirm that `.venv\Scripts\python.exe` exists.
+- Avoid launching the bridge with a different global Python installation.
+
+### Camera does not open
+
+- Close other applications using the webcam.
+- Check Windows **Settings → Privacy & security → Camera** and enable camera access for desktop apps.
+- Try the manual bridge mode to inspect Python's error output.
+
+### Unity receives no MediaPipe data
+
+- Confirm that the Python bridge is running.
+- Confirm Unity's listener and the Python bridge use the same UDP port (`5052` by default).
+- Check whether firewall/security software is blocking local UDP communication.
+- Inspect the Unity Console for UDP bind errors or Python process startup errors.
+
+### Unity scene opens blank or without the project interface
+
+- In the Project window, open `Assets/Scenes/MainScene.unity`.
+- Check the Hierarchy and Console windows.
+- If the scene needs to be regenerated, inspect the available **ASL Detection** editor menu and follow any setup instructions in the Unity Console. Save a backup before making scene changes.
+
+## Dataset and acknowledgements
+
+The repository contains landmark data and references these upstream resources in the project materials:
+
+- [Kaggle ASL Alphabet dataset](https://www.kaggle.com/datasets/grassknoted/asl-alphabet)
+- [MediaPipe hand gesture recognition reference repository](https://github.com/kinivi/hand-gesture-recognition-using-mediapipe)
+- [MediaPipe](https://developers.google.com/mediapipe)
+- [Unity](https://unity.com/)
+
+Please review and comply with the terms and licenses of each upstream dataset, library, and reference project before redistributing their contents. The presence of a dataset or model file in this repository does not imply that it is unrestricted for reuse.
+
+## Contributing
+
+Issues and pull requests are welcome. When reporting a bug, include your Windows version, Unity Editor version, Python version, relevant Unity Console output, and the Python bridge terminal output. Do not include personal file paths, private data, or webcam recordings without consent.
+
+## License
+
+No repository-wide license is currently provided. Unless a license is added, the code is not automatically granted an open-source reuse license. Upstream datasets and dependencies remain subject to their own terms.
